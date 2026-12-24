@@ -106,6 +106,33 @@
 <button data-page="lps-websites"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 14.5 14.5 9.5M8 16H6.5a4 4 0 0 1 0-8H10M14 8h3.5a4 4 0 0 1 0 8H14"/></svg>Websites</button>
 </nav>
 <div class="picker-modal" id="lps-picker-modal"><div class="picker-box"><div class="ct" style="justify-content:space-between">Select Compound <button class="close" id="lps-picker-close" type="button">×</button></div><div id="lps-picker-options"></div></div></div><div class="modal" id="lps-modal"><div class="modalbox"><button class="close" id="lps-close">×</button><div class="ct">Add inventory item</div><label class="field">PEPTIDE PICTURE</label><input id="lps-photo" type="file" accept="image/*"><label class="field">PEPTIDE NAME</label><input id="lps-new-name" placeholder="Peptide name"><label class="field">VIAL MG</label><input id="lps-vial" placeholder="Vial strength"><label class="field">FREQUENCY</label><input id="lps-frequency" placeholder="Frequency"><label class="field">CYCLE DURATION</label><input id="lps-duration" placeholder="Cycle duration"><label class="field">DOSING SCHEDULE</label><textarea id="lps-schedule"></textarea><label class="field">QUANTITY STOCK</label><input id="lps-qty" type="number" min="0" step="1" inputmode="numeric" aria-label="Stock quantity"><label class="field">RESEARCH FOCUS</label><textarea id="lps-focus"></textarea><label class="field">NOTES</label><textarea id="lps-notes"></textarea><button class="save" id="lps-add-save">ADD TO PEPTIDE STOCK</button><button class="stock-action danger" id="lps-item-delete" type="button" style="display:none;width:100%;margin-top:10px">Delete this inventory item</button></div></div><div class="modal" id="lps-site-modal"><div class="modalbox"><button class="close" id="lps-site-close" type="button">×</button><div class="ct">Add Website</div><label class="field">WEBSITE NAME</label><input id="lps-site-name" placeholder="Research library"><label class="field">WEBSITE URL</label><input id="lps-site-url" type="url" placeholder="https://"><label class="field">RESOURCE PURPOSE</label><textarea id="lps-site-purpose" placeholder="What is this website used for?"></textarea><button class="save" id="lps-site-add">ADD WEBSITE</button></div></div>
+
+<!-- Supabase client -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+#lps-auth{position:fixed;inset:0;z-index:99999;background:rgba(35,25,42,.48);display:none;align-items:center;justify-content:center;padding:22px;font-family:inherit}
+#lps-auth-card{width:min(100%,390px);background:#fffaff;border:1px solid #f1d8ec;border-radius:22px;padding:25px;box-shadow:0 18px 60px #2b153333;color:#332635}
+#lps-auth-card h2{margin:0 0 7px;font-size:23px}
+#lps-auth-card p{color:#806f83;font-size:13px;line-height:1.5;margin:0 0 18px}
+#lps-auth-card label{display:block;font-size:12px;margin:12px 0 6px;color:#6d5a70}
+#lps-auth-card input{box-sizing:border-box;width:100%;padding:13px;border:1px solid #ead8e9;border-radius:11px;background:#fff;font:inherit;color:#332635}
+#lps-auth-card button{width:100%;border:0;border-radius:12px;padding:13px;margin-top:14px;background:#d99acb;color:#fff;font-weight:700;font:inherit}
+#lps-auth-message{min-height:18px;margin-top:12px!important;color:#9a4f83!important}
+#lps-account-bar{position:fixed;z-index:9999;right:12px;top:10px;display:none;gap:8px;align-items:center;background:#fffafee8;border:1px solid #ead8e9;border-radius:20px;padding:6px 9px;font:11px Arial;color:#66566b;box-shadow:0 3px 12px #33263518}
+#lps-account-bar button{border:0;background:#f4e3f1;color:#75536f;border-radius:12px;padding:5px 9px;font-size:11px}
+</style>
+<div id="lps-auth" role="dialog" aria-modal="true" aria-labelledby="lps-auth-title">
+ <form id="lps-auth-card">
+  <h2 id="lps-auth-title">Welcome to Lumi Peps ♡</h2>
+  <p>Sign in to securely access your personal tracker and saved records.</p>
+  <label for="lps-auth-email">Email</label><input id="lps-auth-email" type="email" autocomplete="email" required>
+  <label for="lps-auth-password">Password</label><input id="lps-auth-password" type="password" autocomplete="current-password" required>
+  <button id="lps-auth-submit" type="submit">SIGN IN</button>
+  <p id="lps-auth-message" aria-live="polite"></p>
+ </form>
+</div>
+<div id="lps-account-bar"><span id="lps-account-email"></span><button id="lps-signout" type="button">Sign out</button></div>
+
 <script>
 (()=>{
   const r=document.getElementById('lps21');
@@ -118,6 +145,73 @@
   const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
   const allEntries=()=>Object.entries(logs).flatMap(([name,arr])=>arr.map(e=>({name,...e})));
   const dateFormatter=new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'long',year:'numeric'});
+
+  const SUPABASE_URL='https://folaxrvcuptmwmnvikqs.supabase.co';
+  const SUPABASE_ANON_KEY='sb_publishable_XS4b6U5-z6ffjHZZiDWJRQ_xkKPD9YL';
+  const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+  let currentUser=null,dbReady=false,protocolRows={};
+  const authLayer=document.getElementById('lps-auth'),authForm=document.getElementById('lps-auth-card');
+  const authMessage=document.getElementById('lps-auth-message');
+  function authShow(message=''){authMessage.textContent=message;authLayer.style.display='flex';document.getElementById('lps-account-bar').style.display='none';}
+  function authHide(){authLayer.style.display='none';document.getElementById('lps-account-bar').style.display='flex';document.getElementById('lps-account-email').textContent=currentUser?.email||'Signed in';}
+  async function loadCloudData(){
+    const uid=currentUser.id;
+    const [cr,pr,er,wr]=await Promise.all([
+      db.from('compounds').select('*').eq('user_id',uid).order('created_at'),
+      db.from('protocols').select('*').eq('user_id',uid),
+      db.from('daily_entries').select('*').eq('user_id',uid).order('entry_date'),
+      db.from('websites').select('*').eq('user_id',uid).order('created_at')
+    ]);
+    for(const q of [cr,pr,er,wr])if(q.error)throw q.error;
+    protocolRows={};(pr.data||[]).forEach(p=>{protocolRows[p.compound_id]=p;});
+    data=(cr.data||[]).map(c=>{
+      const p=protocolRows[c.id]||{};
+      const vial=[c.vial_strength,c.vial_strength_unit].filter(v=>v!==null&&v!==undefined&&v!=='').join(' ');
+      const qty=[c.stock_quantity,c.stock_unit].filter(v=>v!==null&&v!==undefined&&v!=='').join(' ');
+      return {id:c.id,name:c.name,vial,frequency:p.frequency_text||c.frequency_text||'',duration:p.cycle_duration_text||c.cycle_duration_text||'',schedule:p.original_schedule_text||p.preparation_notes||'',qty,focus:c.research_focus||'',notes:c.notes||'',photo:'',protocolId:p.id||null};
+    });
+    logs={};
+    (er.data||[]).forEach(e=>{
+      const c=(cr.data||[]).find(x=>x.id===e.compound_id);if(!c)return;
+      const amount=[e.amount_value,e.amount_unit].filter(v=>v!==null&&v!==undefined&&v!=='').join(' ')||(e.pen_units!==null?String(e.pen_units)+' Units':'');
+      (logs[c.name]??=[]).push({id:e.id,date:e.entry_date,amount,note:e.notes||e.original_entry_text||''});
+    });
+    sites=(wr.data||[]).map(w=>({id:w.id,n:w.name,u:w.url,purpose:w.resource_purpose||''}));
+    $('lps-sites').innerHTML=sites.map(x=>`<div class="line" style="align-items:flex-start"><div><strong>${esc(x.n)}</strong><div class="muted">${esc(x.purpose||'No purpose specified')}</div></div><a class="website-link" href="${esc(x.u)}" target="_blank" rel="noopener noreferrer"><span>Open</span></a></div>`).join('');
+    $('lps-sites').classList.toggle('muted',!sites.length);
+    dbReady=true;calendar();render();updateOverview();resetEntryForm();
+  }
+  async function saveCompoundCloud(x){
+    const parts=String(x.vial||'').trim().match(/^([0-9.]+)\s*(.*)$/);
+    const stock=String(x.qty||'').trim().match(/^([0-9.]+)\s*(.*)$/);
+    const row={user_id:currentUser.id,name:x.name,vial_strength:parts?Number(parts[1]):null,vial_strength_unit:parts?(parts[2]||null):null,stock_quantity:stock?Number(stock[1]):(x.qty?Number(x.qty):null),stock_unit:stock?(stock[2]||null):null,research_focus:x.focus||null,notes:x.notes||null};
+    let result=x.id?await db.from('compounds').update(row).eq('id',x.id).eq('user_id',currentUser.id).select().single():await db.from('compounds').insert(row).select().single();
+    if(result.error)throw result.error;x.id=result.data.id;
+    const p=protocolRows[x.id]||{};
+    const prow={user_id:currentUser.id,compound_id:x.id,name:x.name+' protocol',frequency_text:x.frequency||null,cycle_duration_text:x.duration||null,original_schedule_text:x.schedule||null,is_active:true};
+    const pres=p.id?await db.from('protocols').update(prow).eq('id',p.id).eq('user_id',currentUser.id).select().single():await db.from('protocols').insert(prow).select().single();
+    if(pres.error)throw pres.error;protocolRows[x.id]=pres.data;x.protocolId=pres.data.id;
+  }
+  async function saveEntryCloud(name,record){
+    const x=data.find(c=>c.name===name);if(!x?.id)throw new Error('Compound not found in your account.');
+    const match=String(record.amount||'').match(/^([\d.]+)\s*(.*)$/);
+    const row={user_id:currentUser.id,compound_id:x.id,protocol_id:x.protocolId||null,entry_date:record.date,amount_value:match?Number(match[1]):null,amount_unit:match?(match[2]||null):null,notes:record.note||null,original_entry_text:[name,record.amount,record.date,record.note].filter(Boolean).join(' · ')};
+    const result=record.id&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(record.id)
+      ?await db.from('daily_entries').update(row).eq('id',record.id).eq('user_id',currentUser.id).select().single()
+      :await db.from('daily_entries').insert(row).select().single();
+    if(result.error)throw result.error;record.id=result.data.id;
+  }
+  authForm.addEventListener('submit',async e=>{
+    e.preventDefault();const button=$('lps-auth-submit');button.disabled=true;button.textContent='CONNECTING…';
+    try{
+      const email=$('lps-auth-email').value.trim(),password=$('lps-auth-password').value;
+      const {data:sessionData,error}=await db.auth.signInWithPassword({email,password});if(error)throw error;
+      currentUser=sessionData.user;await loadCloudData();authHide();
+    }catch(err){authMessage.textContent=err.message||'Unable to sign in.';}
+    finally{button.disabled=false;button.textContent='SIGN IN';}
+  });
+  $('lps-signout').onclick=async()=>{await db.auth.signOut();currentUser=null;dbReady=false;authShow('You have been signed out.');};
+
   const formatDate=s=>{if(!s)return '—';const d=new Date(s+'T12:00:00');return Number.isNaN(d.getTime())?s:dateFormatter.format(d);};
   function toast(message,type='success'){
     let t=$('lps-toast');if(!t){t=document.createElement('div');t.id='lps-toast';t.className='lps-toast';t.setAttribute('role','status');t.setAttribute('aria-live','polite');r.appendChild(t);}
@@ -202,8 +296,12 @@
     const unit=match?.[2]||'Units';$('lps-unit').value=['Units','mL','mg','mcg'].includes(unit)?unit:'Units';$('lps-note').value=e.note||'';
     $('lps-entry-name').textContent='Edit Entry · '+name;$('lps-save').textContent='UPDATE ENTRY';page('lps-log');$('lps-entry').scrollIntoView({behavior:'smooth',block:'center'});
   }
-  function deleteEntry(name,id){
+  async function deleteEntry(name,id){
     if(!window.confirm('Delete this history entry? This cannot be undone.'))return;
+    if(dbReady&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(String(id))){
+      const {error}=await db.from('daily_entries').delete().eq('id',id).eq('user_id',currentUser.id);
+      if(error){toast(error.message,'error');return;}
+    }
     logs[name]=(logs[name]||[]).filter(e=>String(e.id)!==String(id));if(!logs[name].length)delete logs[name];
     renderHistory();calendar();updateOverview();showInfo();toast('Entry deleted.');
   }
@@ -211,18 +309,21 @@
   $('lps-picker-open').onclick=()=>$('lps-picker-modal').classList.add('open');
   $('lps-picker-close').onclick=()=>$('lps-picker-modal').classList.remove('open');
   $('lps-picker-modal').onclick=e=>{if(e.target===$('lps-picker-modal'))$('lps-picker-modal').classList.remove('open');};
-  $('lps-save').onclick=()=>{
+  $('lps-save').onclick=async()=>{
     const n=$('lps-select').value,a=Number($('lps-amount').value),date=$('lps-date').value;
     if(!n){toast('Choose a compound first.','error');return;}
     if(!date){toast('Please choose a date.','error');$('lps-date').focus();return;}
     if(!Number.isFinite(a)||a<=0){toast('Enter an amount greater than zero.','error');$('lps-amount').focus();return;}
-    const save=$('lps-save');const wasEditing=!!editing;save.disabled=true;const original=save.textContent;save.textContent=wasEditing?'Updating…':'Saving…';
-    setTimeout(()=>{
-      const record={id:editing?.id||'entry-'+(++entrySeq),date,amount:a+' '+$('lps-unit').value,note:$('lps-note').value.trim()};
+    const save=$('lps-save'),wasEditing=!!editing,original=save.textContent;
+    save.disabled=true;save.textContent=wasEditing?'Updating…':'Saving…';
+    try{
+      const record={id:editing?.id||null,date,amount:a+' '+$('lps-unit').value,note:$('lps-note').value.trim()};
+      await saveEntryCloud(n,record);
       if(editing){const arr=logs[editing.name]||[],idx=arr.findIndex(e=>String(e.id)===String(editing.id));if(idx>=0)arr[idx]=record;}
       else (logs[n]??=[]).push(record);
-      logs[n].sort((x,y)=>x.date.localeCompare(y.date));save.disabled=false;save.textContent=original;resetEntryForm();renderHistory();calendar();updateOverview();showInfo();toast(wasEditing?'Entry updated successfully.':'Entry saved successfully.');
-    },180);
+      logs[n].sort((x,y)=>x.date.localeCompare(y.date));resetEntryForm();renderHistory();calendar();updateOverview();showInfo();toast(wasEditing?'Entry updated successfully.':'Entry saved successfully.');
+    }catch(err){toast(err.message||'Could not save entry.','error');}
+    finally{save.disabled=false;save.textContent=original;}
   };
   $('lps-prev').onclick=()=>{month.setMonth(month.getMonth()-1);calendar();};$('lps-next').onclick=()=>{month.setMonth(month.getMonth()+1);calendar();};
   function clearInventoryForm(){
@@ -236,9 +337,10 @@
     $('lps-new-name').value=x.name;$('lps-photo').value='';$('lps-vial').value=x.vial||'';$('lps-frequency').value=x.frequency||'';$('lps-duration').value=x.duration||'';$('lps-schedule').value=x.schedule||'';$('lps-qty').value=x.qty||'';$('lps-focus').value=x.focus||'';$('lps-notes').value=x.notes||'';
     $('lps-add-save').textContent='SAVE CHANGES';$('lps-item-delete').style.display='block';$('lps-modal').classList.add('open');
   }
-  function deleteInventoryItem(index){
+  async function deleteInventoryItem(index){
     const x=data[index];if(!x)return;
     if(!window.confirm(`Delete ${x.name} from Peptide Stock? Its inventory details will be removed. Existing history entries will remain.`))return;
+    if(dbReady&&x.id){const {error}=await db.from('compounds').delete().eq('id',x.id).eq('user_id',currentUser.id);if(error){toast(error.message,'error');return;}}
     data.splice(index,1);render();updateOverview();toast('Inventory item deleted.');
   }
   $('lps-add-open').onclick=()=>{clearInventoryForm();$('lps-modal').classList.add('open');};
@@ -262,7 +364,7 @@
     if(f){if(!f.type.startsWith('image/')){save.disabled=false;save.textContent=wasEditing?'SAVE CHANGES':'ADD TO PEPTIDE STOCK';toast('Please choose an image file.','error');return;}const rd=new FileReader();rd.onload=()=>{x.photo=rd.result;finish();};rd.onerror=()=>{save.disabled=false;save.textContent=wasEditing?'SAVE CHANGES':'ADD TO PEPTIDE STOCK';toast('Could not read that image.','error');};rd.readAsDataURL(f);}else finish();
   };
   $('lps-site-open').onclick=()=>$('lps-site-modal').classList.add('open');$('lps-site-close').onclick=()=>$('lps-site-modal').classList.remove('open');$('lps-site-modal').onclick=e=>{if(e.target===$('lps-site-modal'))$('lps-site-modal').classList.remove('open');};
-  $('lps-site-add').onclick=()=>{
+  $('lps-site-add').onclick=async()=>{
     const n=$('lps-site-name').value.trim();let u=$('lps-site-url').value.trim();const purpose=$('lps-site-purpose').value.trim();
     if(!n){toast('Enter a website name.','error');$('lps-site-name').focus();return;}
     if(!u){toast('Enter a website URL.','error');$('lps-site-url').focus();return;}
@@ -270,7 +372,9 @@
     let parsed;try{parsed=new URL(u);}catch{toast('Enter a valid website URL.','error');$('lps-site-url').focus();return;}
     if(!['http:','https:'].includes(parsed.protocol)){toast('Only http and https links are allowed.','error');return;}
     const siteSave=$('lps-site-add');siteSave.disabled=true;siteSave.textContent='Adding…';
-    sites.push({n,u:parsed.href,purpose});$('lps-sites').classList.remove('muted');
+    let newSite={n,u:parsed.href,purpose};
+    if(dbReady){const {data:created,error}=await db.from('websites').insert({user_id:currentUser.id,name:n,url:parsed.href,resource_purpose:purpose||null}).select().single();if(error){siteSave.disabled=false;siteSave.textContent='ADD WEBSITE';toast(error.message,'error');return;}newSite.id=created.id;}
+    sites.push(newSite);$('lps-sites').classList.remove('muted');
     $('lps-sites').innerHTML=sites.map((x,i)=>`<div class="line" style="align-items:flex-start"><div><strong>${esc(x.n)}</strong><div class="muted">${esc(x.purpose||'No purpose specified')}</div></div><a class="website-link" href="${esc(x.u)}" target="_blank" rel="noopener noreferrer"><span>Open</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg></a></div>`).join('');
     $('lps-site-name').value='';$('lps-site-url').value='';$('lps-site-purpose').value='';$('lps-site-modal').classList.remove('open');siteSave.disabled=false;siteSave.textContent='ADD WEBSITE';toast('Website added successfully.');
   };
@@ -278,6 +382,16 @@
   const historyHeading=$('lps-history-page').querySelector('.heading');historyHeading.insertAdjacentElement('afterend',historyControls);
   $('lps-history-search').addEventListener('input',renderHistory);$('lps-history-filter').addEventListener('change',renderHistory);
   calendar();render();updateOverview();resetEntryForm();
+  (async()=>{
+    try{
+      const {data:sessionResult,error}=await db.auth.getSession();if(error)throw error;
+      if(sessionResult.session){currentUser=sessionResult.session.user;await loadCloudData();authHide();}
+      else authShow();
+    }catch(err){authShow(err.message||'Unable to connect to your account.');}
+  })();
+  db.auth.onAuthStateChange(async(event,session)=>{
+    if(event==='SIGNED_OUT'){currentUser=null;dbReady=false;authShow();}
+  });
 })();
 
 </script>
